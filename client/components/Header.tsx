@@ -44,6 +44,13 @@ export default function Header() {
   const isAdmin = userEmail && userEmail.endsWith("@itmethods.com");
 
   const handleLogout = () => {
+    fetch("/api/logout", {
+      method: "POST",
+      credentials: "same-origin",
+    }).catch((err) => {
+      console.error("Logout request failed:", err);
+    });
+
     localStorage.removeItem("portalAuthenticated");
     localStorage.removeItem("userRole");
     localStorage.removeItem("userEmail");

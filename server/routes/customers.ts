@@ -5,6 +5,7 @@ import {
   getCustomerByEmail,
   getPersonalEmailDomains,
 } from "../utils/customers";
+import { getSession } from "../lib/session";
 
 export async function handleValidateEmail(req: Request, res: Response) {
   try {
@@ -155,6 +156,18 @@ export async function handleGetCustomerProfile(req: Request, res: Response) {
       return res.status(400).json({
         error: "Email is required",
       });
+    }
+
+    // Ownership check: the requester must be authenticated and either be an
+    // admin or be requesting their own profile. The requested email is
+    // never trusted for authorization purposes beyond this comparison.
+    const session = getSession(req, res);
+    if (!session) {
+      return res.status(401).json({ error: "Authentication required" });
+    }
+    const requestedEmail = String(email).toLowerCase();
+    if (!session.isAdmin && session.email !== requestedEmail) {
+      return res.status(403).json({ error: "Forbidden" });
     }
 
     const customer = await getCustomerByEmail(String(email));

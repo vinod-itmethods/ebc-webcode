@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { supabase } from "../lib/supabase";
+import { getSession } from "../lib/session";
 
 interface TimelineEvent {
   id: string;
@@ -17,6 +18,16 @@ export async function handleGetTimelineEvents(req: Request, res: Response) {
 
   if (!email || typeof email !== "string") {
     return res.status(400).json({ error: "Customer email is required" });
+  }
+
+  // Ownership check: requester must be authenticated and either be an
+  // admin or request their own timeline.
+  const session = getSession(req, res);
+  if (!session) {
+    return res.status(401).json({ error: "Authentication required" });
+  }
+  if (!session.isAdmin && session.email !== email.toLowerCase()) {
+    return res.status(403).json({ error: "Forbidden" });
   }
 
   try {
@@ -56,12 +67,13 @@ export async function handleGetTimelineEvents(req: Request, res: Response) {
 export async function handleAddTimelineEvent(req: Request, res: Response) {
   const { customerEmail, title, description, eventDate, status, eventType } =
     req.body;
-  const adminEmail = req.headers["x-admin-email"] as string;
 
-  // Verify admin access
-  if (!adminEmail || !adminEmail.endsWith("@itmethods.com")) {
+  // Verify admin access from the trusted, server-verified session.
+  const session = getSession(req, res);
+  if (!session?.isAdmin) {
     return res.status(403).json({ error: "Admin access required" });
   }
+  const adminEmail = session.email;
 
   if (!customerEmail || !title || !eventDate || !status || !eventType) {
     return res.status(400).json({ error: "Missing required fields" });
@@ -108,10 +120,10 @@ export async function handleAddTimelineEvent(req: Request, res: Response) {
 // Update a timeline event (admin only)
 export async function handleUpdateTimelineEvent(req: Request, res: Response) {
   const { id, title, description, eventDate, status, eventType } = req.body;
-  const adminEmail = req.headers["x-admin-email"] as string;
 
-  // Verify admin access
-  if (!adminEmail || !adminEmail.endsWith("@itmethods.com")) {
+  // Verify admin access from the trusted, server-verified session.
+  const session = getSession(req, res);
+  if (!session?.isAdmin) {
     return res.status(403).json({ error: "Admin access required" });
   }
 
@@ -148,10 +160,10 @@ export async function handleUpdateTimelineEvent(req: Request, res: Response) {
 // Delete a timeline event (admin only)
 export async function handleDeleteTimelineEvent(req: Request, res: Response) {
   const { id } = req.body;
-  const adminEmail = req.headers["x-admin-email"] as string;
 
-  // Verify admin access
-  if (!adminEmail || !adminEmail.endsWith("@itmethods.com")) {
+  // Verify admin access from the trusted, server-verified session.
+  const session = getSession(req, res);
+  if (!session?.isAdmin) {
     return res.status(403).json({ error: "Admin access required" });
   }
 

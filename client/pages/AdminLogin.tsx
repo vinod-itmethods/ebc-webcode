@@ -5,8 +5,6 @@ import Footer from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { AlertCircle, Home, Eye, EyeOff } from "lucide-react";
 
-const ADMIN_PASSWORD = "executive2024";
-
 function sanitizeEmail(value: string): string {
   return value.replace(/[^a-zA-Z0-9._%+\-@]/g, "");
 }
@@ -19,28 +17,48 @@ export default function AdminLogin() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // If already authenticated, redirect to submissions page
+  // If already authenticated per the server session, redirect to submissions page
   useEffect(() => {
-    const adminEmail = localStorage.getItem("adminEmail");
-    const userEmail = localStorage.getItem("userEmail");
-    const customerAuth = localStorage.getItem("portalAuthenticated") === "true";
+    let cancelled = false;
 
-    // If authenticated as admin, go to submissions
-    if (adminEmail && adminEmail.endsWith("@itmethods.com")) {
-      navigate("/admin/submissions", { replace: true });
-    }
-    // If authenticated as customer with @itmethods.com email, auto-authenticate as admin
-    else if (
-      customerAuth &&
-      userEmail &&
-      userEmail.endsWith("@itmethods.com")
-    ) {
-      localStorage.setItem("adminEmail", sanitizeEmail(userEmail));
-      navigate("/admin/submissions", { replace: true });
-    }
+    const checkSession = async () => {
+      try {
+        const response = await fetch("/api/session", {
+          credentials: "same-origin",
+        });
+
+        if (cancelled) return;
+
+        if (response.ok) {
+          const data = await response.json();
+          if (data?.user?.isAdmin) {
+            localStorage.setItem(
+              "adminEmail",
+              sanitizeEmail(data.user.email || ""),
+            );
+            navigate("/admin/submissions", { replace: true });
+            return;
+          }
+        }
+
+        // Not an authenticated admin session; clear any stale local state
+        localStorage.removeItem("adminEmail");
+      } catch (err) {
+        console.error("Session check failed:", err);
+        localStorage.removeItem("adminEmail");
+      }
+    };
+
+    checkSession().catch((err) => {
+      console.error("Session check failed:", err);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [navigate]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
@@ -54,17 +72,64 @@ export default function AdminLogin() {
       return;
     }
 
-    // Validate password
-    if (password !== ADMIN_PASSWORD) {
-      setError("Invalid email or password");
+    try {
+      const response = await fetch("/api/portal-login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: email.toLowerCase(),
+          password,
+        }),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+
+        if (data?.user?.isAdmin === true) {
+          localStorage.setItem(
+            "adminEmail",
+            sanitizeEmail(data.user.email || email),
+          );
+          navigate("/admin/submissions");
+        } else {
+          // Authenticated, but not an admin account; terminate the session
+          try {
+            await fetch("/api/logout", {
+              method: "POST",
+              credentials: "same-origin",
+            });
+          } catch (logoutErr) {
+            console.error("Logout after non-admin login failed:", logoutErr);
+          }
+          setError(
+            "Only @itmethods.com administrator accounts can access the admin portal",
+          );
+          setPassword("");
+          setLoading(false);
+        }
+      } else {
+        let message = "Invalid email or password";
+        try {
+          const errorData = await response.json();
+          if (errorData?.error) {
+            message = errorData.error;
+          }
+        } catch {
+          // ignore JSON parse errors, fall back to default message
+        }
+        setError(message);
+        setPassword("");
+        setLoading(false);
+      }
+    } catch (err) {
+      console.error("Admin login error:", err);
+      setError("An error occurred during login. Please try again.");
       setPassword("");
       setLoading(false);
-      return;
     }
-
-    // Store email and redirect
-    localStorage.setItem("adminEmail", sanitizeEmail(email));
-    navigate("/admin/submissions");
   };
 
   return (
