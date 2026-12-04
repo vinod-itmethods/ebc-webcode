@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { supabase } from "../lib/supabase";
+import { getSession } from "../lib/session";
 
 export async function handleSaveProviderProfile(req: Request, res: Response) {
   try {
@@ -16,6 +17,20 @@ export async function handleSaveProviderProfile(req: Request, res: Response) {
       return res.status(400).json({
         error: "Provider ID is required",
       });
+    }
+
+    // Authorization: requires a valid session and either admin rights, or
+    // being the provider that owns this company's profile.
+    const session = getSession(req, res);
+    if (!session) {
+      return res.status(401).json({ error: "Authentication required" });
+    }
+    const isOwner =
+      session.role === "provider" &&
+      session.companyId !== null &&
+      String(providerId).toLowerCase() === session.companyId.toLowerCase();
+    if (!session.isAdmin && !isOwner) {
+      return res.status(403).json({ error: "Forbidden" });
     }
 
     // Check if profile already exists

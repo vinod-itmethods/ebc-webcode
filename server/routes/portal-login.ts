@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { supabase } from "../lib/supabase";
+import { getSession, issueSession, isAdminEmail } from "../lib/session";
 
 export async function handlePortalLogin(req: Request, res: Response) {
   try {
@@ -13,32 +14,6 @@ export async function handlePortalLogin(req: Request, res: Response) {
 
     const emailLower = email.toLowerCase();
 
-    // Temporary test account for technology provider
-    if (emailLower === "test@provider.com" && password === "test123") {
-      return res.status(200).json({
-        success: true,
-        user: {
-          id: "test-provider-id",
-          email: "test@provider.com",
-          role: "provider",
-          companyId: null,
-        },
-      });
-    }
-
-    // Temporary test account for customer
-    if (emailLower === "test@customer.com" && password === "test123") {
-      return res.status(200).json({
-        success: true,
-        user: {
-          id: "test-customer-id",
-          email: "test@customer.com",
-          role: "customer",
-          companyId: null,
-        },
-      });
-    }
-
     // Try customer login first
     const { data: customerData, error: customerError } = await supabase
       .from("portal_customer_logins")
@@ -51,13 +26,18 @@ export async function handlePortalLogin(req: Request, res: Response) {
       customerData &&
       customerData.password_hash === password
     ) {
+      const identity = {
+        email: String(customerData.email).toLowerCase(),
+        role: "customer" as const,
+        companyId: customerData.company_id ?? null,
+        isAdmin: isAdminEmail(customerData.email),
+      };
+      issueSession(res, req, identity);
       return res.status(200).json({
         success: true,
         user: {
           id: customerData.id,
-          email: customerData.email,
-          role: "customer",
-          companyId: customerData.company_id,
+          ...identity,
         },
       });
     }
@@ -74,13 +54,18 @@ export async function handlePortalLogin(req: Request, res: Response) {
       providerData &&
       providerData.password_hash === password
     ) {
+      const identity = {
+        email: String(providerData.email).toLowerCase(),
+        role: "provider" as const,
+        companyId: providerData.company_id ?? null,
+        isAdmin: isAdminEmail(providerData.email),
+      };
+      issueSession(res, req, identity);
       return res.status(200).json({
         success: true,
         user: {
           id: providerData.id,
-          email: providerData.email,
-          role: "provider",
-          companyId: providerData.company_id,
+          ...identity,
         },
       });
     }
@@ -158,10 +143,9 @@ export async function handleForgotPassword(req: Request, res: Response) {
 // Get pending password reset requests (admin only)
 export async function handleGetResetRequests(req: Request, res: Response) {
   try {
-    const { adminEmail } = req.query;
-
-    // Verify admin access
-    if (!adminEmail || !adminEmail.toString().endsWith("@itmethods.com")) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(403).json({
         error:
           "Unauthorized: only @itmethods.com emails can view reset requests",
@@ -188,10 +172,11 @@ export async function handleGetResetRequests(req: Request, res: Response) {
 // Clear a password reset request (admin calls this after resetting password)
 export async function handleClearResetRequest(req: Request, res: Response) {
   try {
-    const { adminEmail, email } = req.body;
+    const { email } = req.body;
 
-    // Verify admin access
-    if (!adminEmail || !adminEmail.endsWith("@itmethods.com")) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(403).json({
         error: "Unauthorized",
       });
@@ -223,6 +208,17 @@ export async function handleChangePassword(req: Request, res: Response) {
     }
 
     const emailLower = email.toLowerCase();
+
+    // Require a valid session, and the body email must match the
+    // authenticated session's email — a user may only change their own
+    // password (admins included; no impersonation via body email).
+    const session = getSession(req, res);
+    if (!session) {
+      return res.status(401).json({ error: "Authentication required" });
+    }
+    if (session.email !== emailLower) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
 
     // Try customer login first
     const { data: customerData, error: customerError } = await supabase
@@ -295,10 +291,11 @@ export async function handleChangePassword(req: Request, res: Response) {
 // Endpoint to manage portal logins (admin only)
 export async function handleAddPortalLogin(req: Request, res: Response) {
   try {
-    const { adminEmail, email, password, role, companyId } = req.body;
+    const { email, password, role, companyId } = req.body;
 
-    // Verify admin access
-    if (!adminEmail || !adminEmail.endsWith("@itmethods.com")) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(403).json({
         error:
           "Unauthorized: only @itmethods.com emails can manage portal logins",

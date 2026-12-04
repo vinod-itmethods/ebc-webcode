@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { supabase } from "../lib/supabase";
+import { getSession } from "../lib/session";
 
 export async function handleGetCustomProviders(req: Request, res: Response) {
   try {
@@ -30,7 +31,6 @@ export async function handleGetCustomProviders(req: Request, res: Response) {
 export async function handleAddCustomProvider(req: Request, res: Response) {
   try {
     const {
-      adminEmail,
       id,
       name,
       tagline,
@@ -42,8 +42,9 @@ export async function handleAddCustomProvider(req: Request, res: Response) {
       benefits,
     } = req.body;
 
-    // Verify admin access
-    if (!adminEmail || !adminEmail.endsWith("@itmethods.com")) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(401).json({
         error: "Unauthorized: only @itmethods.com emails can add providers",
       });
@@ -137,10 +138,11 @@ export async function handleAddCustomProvider(req: Request, res: Response) {
 
 export async function handleDeleteCustomProvider(req: Request, res: Response) {
   try {
-    const { adminEmail, id } = req.body;
+    const { id } = req.body;
 
-    // Verify admin access
-    if (!adminEmail || !adminEmail.endsWith("@itmethods.com")) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(401).json({
         error: "Unauthorized: only @itmethods.com emails can delete providers",
       });

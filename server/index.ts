@@ -44,14 +44,38 @@ import {
   handleSaveProviderProfile,
   handleGetProviderProfile,
 } from "./routes/provider-profiles";
+import {
+  attachSession,
+  clearSession,
+  getSession,
+  requireAdmin,
+} from "./lib/session";
 
 export function createServer() {
   const app = express();
 
-  // Middleware
-  app.use(cors());
+  // Security: CORS is restricted to an explicit allow-list configured via
+  // CORS_ORIGINS (comma-separated). If unset, only same-origin requests are
+  // permitted (no cross-origin access), which also disables the previous
+  // fully-open cors() default.
+  const corsOrigins = (process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  app.use(
+    cors({
+      origin: corsOrigins.length > 0 ? corsOrigins : false,
+      credentials: true,
+    }),
+  );
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
+
+  // Parse and verify the signed session cookie (if any) on every request.
+  // This must run after the body parsers (cookie header is available
+  // regardless) and before any route handlers that rely on res.locals.session.
+  app.use(attachSession);
 
   // Security: Rate limiting for form submissions (5 per hour per IP)
   const formRateLimit = rateLimit({
@@ -75,12 +99,34 @@ export function createServer() {
 
   app.get("/api/demo", handleDemo);
 
+  // Session endpoints
+  app.post("/api/logout", (req, res) => {
+    clearSession(res, req);
+    return res.status(200).json({ success: true });
+  });
+
+  app.get("/api/session", (req, res) => {
+    const session = getSession(req, res);
+    if (!session) {
+      return res.status(401).json({ authenticated: false });
+    }
+    return res.status(200).json({
+      authenticated: true,
+      user: {
+        email: session.email,
+        role: session.role,
+        companyId: session.companyId,
+        isAdmin: session.isAdmin,
+      },
+    });
+  });
+
   // Briefing submission endpoint (with rate limiting)
   app.post("/api/briefing-submission", formRateLimit, handleBriefingSubmission);
 
   // Form progress tracking endpoints
   app.post("/api/save-progress", handleSaveProgress);
-  app.get("/api/submissions", handleGetSubmissions);
+  app.get("/api/submissions", requireAdmin, handleGetSubmissions);
 
   // Customer registration endpoints
   app.post("/api/validate-email", handleValidateEmail);
@@ -92,43 +138,66 @@ export function createServer() {
   app.post("/api/portal-login", loginRateLimit, handlePortalLogin);
   app.post("/api/portal-login/change-password", handleChangePassword);
   app.post("/api/portal-login/forgot-password", handleForgotPassword);
-  app.get("/api/portal-login/reset-requests", handleGetResetRequests);
-  app.post("/api/portal-login/clear-reset-request", handleClearResetRequest);
-  app.post("/api/admin/portal-login", handleAddPortalLogin);
+  app.get(
+    "/api/portal-login/reset-requests",
+    requireAdmin,
+    handleGetResetRequests,
+  );
+  app.post(
+    "/api/portal-login/clear-reset-request",
+    requireAdmin,
+    handleClearResetRequest,
+  );
+  app.post("/api/admin/portal-login", requireAdmin, handleAddPortalLogin);
 
   // Admin customer management endpoints
-  app.get("/api/admin/customers", handleGetAllCustomers);
-  app.post("/api/admin/customers/approve", handleApproveCustomer);
-  app.post("/api/admin/customers/reject", handleRejectCustomer);
-  app.post("/api/admin/customers/remove", handleRemoveCustomer);
+  app.get("/api/admin/customers", requireAdmin, handleGetAllCustomers);
+  app.post(
+    "/api/admin/customers/approve",
+    requireAdmin,
+    handleApproveCustomer,
+  );
+  app.post("/api/admin/customers/reject", requireAdmin, handleRejectCustomer);
+  app.post("/api/admin/customers/remove", requireAdmin, handleRemoveCustomer);
 
   // Custom providers endpoints
   app.get("/api/custom-providers", handleGetCustomProviders);
-  app.post("/api/custom-providers", handleAddCustomProvider);
-  app.post("/api/custom-providers/delete", handleDeleteCustomProvider);
+  app.post(
+    "/api/custom-providers",
+    requireAdmin,
+    handleAddCustomProvider,
+  );
+  app.post(
+    "/api/custom-providers/delete",
+    requireAdmin,
+    handleDeleteCustomProvider,
+  );
 
   // Timeline management endpoints
   app.get("/api/timeline-events", handleGetTimelineEvents);
-  app.post("/api/admin/timeline-events", handleAddTimelineEvent);
-  app.post("/api/admin/timeline-events/update", handleUpdateTimelineEvent);
-  app.post("/api/admin/timeline-events/delete", handleDeleteTimelineEvent);
+  app.post(
+    "/api/admin/timeline-events",
+    requireAdmin,
+    handleAddTimelineEvent,
+  );
+  app.post(
+    "/api/admin/timeline-events/update",
+    requireAdmin,
+    handleUpdateTimelineEvent,
+  );
+  app.post(
+    "/api/admin/timeline-events/delete",
+    requireAdmin,
+    handleDeleteTimelineEvent,
+  );
 
   // Provider profile endpoints
   app.get("/api/provider-profile", handleGetProviderProfile);
   app.post("/api/provider-profile", handleSaveProviderProfile);
 
   // Audit logs endpoint (admin only)
-  app.get("/api/admin/audit-logs", async (req, res) => {
+  app.get("/api/admin/audit-logs", requireAdmin, async (req, res) => {
     try {
-      const { adminEmail } = req.query;
-
-      // Verify admin access
-      if (!adminEmail || !adminEmail.toString().endsWith("@itmethods.com")) {
-        return res.status(403).json({
-          error: "Unauthorized: only @itmethods.com emails can view audit logs",
-        });
-      }
-
       const limit = parseInt((req.query.limit as string) || "100");
       const offset = parseInt((req.query.offset as string) || "0");
 
@@ -242,17 +311,8 @@ export function createServer() {
   });
 
   // Get partner access requests (admin only)
-  app.get("/api/admin/partner-requests", async (req, res) => {
+  app.get("/api/admin/partner-requests", requireAdmin, async (req, res) => {
     try {
-      const { adminEmail } = req.query;
-
-      // Verify admin access
-      if (!adminEmail || !adminEmail.toString().endsWith("@itmethods.com")) {
-        return res.status(403).json({
-          error:
-            "Unauthorized: only @itmethods.com emails can view partner requests",
-        });
-      }
 
       const { data, error } = await supabase
         .from("partner_access_requests")
@@ -275,17 +335,16 @@ export function createServer() {
   });
 
   // Update partner access request status (admin only)
-  app.post("/api/admin/partner-requests/update", async (req, res) => {
+  app.post("/api/admin/partner-requests/update", requireAdmin, async (req, res) => {
     try {
       const { requestId, status, notes } = req.body;
-      const adminEmail = req.headers["x-admin-email"] as string;
-
-      // Verify admin access
-      if (!adminEmail || !adminEmail.endsWith("@itmethods.com")) {
-        return res.status(403).json({
-          error: "Unauthorized: only @itmethods.com emails can update requests",
-        });
+      // Actor identity comes only from the verified session, never from
+      // request-supplied headers or body fields.
+      const session = getSession(req, res);
+      if (!session?.isAdmin) {
+        return res.status(403).json({ error: "Admin access required" });
       }
+      const adminEmail = session.email;
 
       if (!requestId || !status) {
         return res.status(400).json({ error: "Missing required fields" });

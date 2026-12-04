@@ -8,11 +8,10 @@ import {
 } from "../utils/customers";
 import { sendCustomerConfirmationEmail } from "./briefing";
 import { logCustomerApproval, logCustomerRejection } from "../lib/audit-log";
+import { getSession } from "../lib/session";
 
-// Middleware to check if user is admin
-export function isAdminEmail(email: string): boolean {
-  return email.endsWith("@itmethods.com");
-}
+// Re-exported for backwards compatibility with any existing imports.
+export { isAdminEmail } from "../lib/session";
 
 export async function handleSaveProgress(req: Request, res: Response) {
   try {
@@ -58,10 +57,9 @@ export async function handleSaveProgress(req: Request, res: Response) {
 
 export async function handleGetSubmissions(req: Request, res: Response) {
   try {
-    const { adminEmail } = req.query;
-
-    // Verify admin access
-    if (!adminEmail || !isAdminEmail(String(adminEmail))) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(403).json({
         error: "Unauthorized: only @itmethods.com emails can view submissions",
       });
@@ -86,14 +84,16 @@ export async function handleGetSubmissions(req: Request, res: Response) {
 
 export async function handleApproveCustomer(req: Request, res: Response) {
   try {
-    const { adminEmail, customerEmail } = req.body;
+    const { customerEmail } = req.body;
 
-    // Verify admin access
-    if (!adminEmail || !isAdminEmail(adminEmail)) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(403).json({
         error: "Unauthorized: only @itmethods.com emails can approve customers",
       });
     }
+    const adminEmail = session.email;
 
     if (!customerEmail) {
       return res.status(400).json({
@@ -137,14 +137,16 @@ export async function handleApproveCustomer(req: Request, res: Response) {
 
 export async function handleRejectCustomer(req: Request, res: Response) {
   try {
-    const { adminEmail, customerEmail } = req.body;
+    const { customerEmail } = req.body;
 
-    // Verify admin access
-    if (!adminEmail || !isAdminEmail(adminEmail)) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(403).json({
         error: "Unauthorized: only @itmethods.com emails can reject customers",
       });
     }
+    const adminEmail = session.email;
 
     if (!customerEmail) {
       return res.status(400).json({
@@ -180,10 +182,11 @@ export async function handleRejectCustomer(req: Request, res: Response) {
 
 export async function handleRemoveCustomer(req: Request, res: Response) {
   try {
-    const { adminEmail, customerEmail } = req.body;
+    const { customerEmail } = req.body;
 
-    // Verify admin access
-    if (!adminEmail || !isAdminEmail(adminEmail)) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(403).json({
         error: "Unauthorized: only @itmethods.com emails can remove customers",
       });
@@ -219,10 +222,9 @@ export async function handleRemoveCustomer(req: Request, res: Response) {
 
 export async function handleGetAllCustomers(req: Request, res: Response) {
   try {
-    const { adminEmail } = req.query;
-
-    // Verify admin access
-    if (!adminEmail || !isAdminEmail(String(adminEmail))) {
+    // Verify admin access from the trusted, server-verified session.
+    const session = getSession(req, res);
+    if (!session?.isAdmin) {
       return res.status(403).json({
         error: "Unauthorized: only @itmethods.com emails can view customers",
       });
