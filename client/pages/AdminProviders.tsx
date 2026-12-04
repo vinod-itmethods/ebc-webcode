@@ -81,7 +81,7 @@ export default function AdminProviders() {
         const newMapping: ProviderLogin = {
           id: Date.now().toString(),
           email: newEmail.toLowerCase(),
-          provider_id: newProviderId,
+          provider_id: provider.id,
           provider_name: provider.name,
         };
 
